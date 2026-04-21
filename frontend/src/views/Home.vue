@@ -56,13 +56,31 @@
     <el-main class="main-content">
       <div class="container">
         <!-- 热门推荐 -->
-        <section v-if="recommendations.length > 0" class="section">
+        <section class="section">
           <h2 class="section-title">
             <el-icon><Star /></el-icon>
             为你推荐
             <el-tag v-if="!userStore.isLoggedIn" type="info" size="small">登录后获得个性化推荐</el-tag>
           </h2>
-          <el-row :gutter="20">
+          
+          <!-- 骨架屏 -->
+          <el-skeleton v-if="loadingPopular" animated :rows="1">
+            <template #template>
+              <el-row :gutter="20">
+                <el-col :xs="12" :sm="8" :md="6" :lg="4" v-for="i in 8" :key="i">
+                  <div class="skeleton-card">
+                    <el-skeleton-item variant="image" style="height: 200px; margin-bottom: 15px;" />
+                    <el-skeleton-item variant="text" style="width: 100%;" />
+                    <el-skeleton-item variant="text" style="width: 60%;" />
+                  </div>
+                </el-col>
+              </el-row>
+            </template>
+          </el-skeleton>
+
+          <el-empty v-else-if="recommendations.length === 0" description="暂无推荐" />
+
+          <el-row v-else :gutter="20">
             <el-col :xs="12" :sm="8" :md="6" :lg="4" v-for="book in recommendations" :key="book.id || book.book_id">
               <BookCard :book="book" @click="goToBookDetail(book.id || book.book_id)" />
             </el-col>
@@ -75,7 +93,25 @@
             <el-icon><TrendCharts /></el-icon>
             热门图书
           </h2>
-          <el-row :gutter="20">
+
+          <!-- 骨架屏 -->
+          <el-skeleton v-if="loadingPopularBooks" animated :rows="1">
+            <template #template>
+              <el-row :gutter="20">
+                <el-col :xs="12" :sm="8" :md="6" :lg="4" v-for="i in 8" :key="i">
+                  <div class="skeleton-card">
+                    <el-skeleton-item variant="image" style="height: 200px; margin-bottom: 15px;" />
+                    <el-skeleton-item variant="text" style="width: 100%;" />
+                    <el-skeleton-item variant="text" style="width: 60%;" />
+                  </div>
+                </el-col>
+              </el-row>
+            </template>
+          </el-skeleton>
+
+          <el-empty v-else-if="popularBooks.length === 0" description="暂无数据" />
+
+          <el-row v-else :gutter="20">
             <el-col :xs="12" :sm="8" :md="6" :lg="4" v-for="book in popularBooks" :key="book.id">
               <BookCard :book="book" @click="goToBookDetail(book.id)" />
             </el-col>
@@ -88,7 +124,25 @@
             <el-icon><DocumentAdd /></el-icon>
             最新上架
           </h2>
-          <el-row :gutter="20">
+
+          <!-- 骨架屏 -->
+          <el-skeleton v-if="loadingLatest" animated :rows="1">
+            <template #template>
+              <el-row :gutter="20">
+                <el-col :xs="12" :sm="8" :md="6" :lg="4" v-for="i in 8" :key="i">
+                  <div class="skeleton-card">
+                    <el-skeleton-item variant="image" style="height: 200px; margin-bottom: 15px;" />
+                    <el-skeleton-item variant="text" style="width: 100%;" />
+                    <el-skeleton-item variant="text" style="width: 60%;" />
+                  </div>
+                </el-col>
+              </el-row>
+            </template>
+          </el-skeleton>
+
+          <el-empty v-else-if="latestBooks.length === 0" description="暂无数据" />
+
+          <el-row v-else :gutter="20">
             <el-col :xs="12" :sm="8" :md="6" :lg="4" v-for="book in latestBooks" :key="book.id">
               <BookCard :book="book" @click="goToBookDetail(book.id)" />
             </el-col>
@@ -101,7 +155,22 @@
             <el-icon><Grid /></el-icon>
             分类浏览
           </h2>
-          <div class="category-grid">
+
+          <!-- 骨架屏 -->
+          <el-skeleton v-if="loadingCategories" animated :rows="1">
+            <template #template>
+              <div class="category-grid">
+                <div v-for="i in 8" :key="i" class="category-item">
+                  <el-skeleton-item variant="circle" style="width: 60px; height: 60px; margin: 0 auto 12px;" />
+                  <el-skeleton-item variant="text" style="width: 80px; margin: 0 auto;" />
+                </div>
+              </div>
+            </template>
+          </el-skeleton>
+
+          <el-empty v-else-if="categories.length === 0" description="暂无分类" />
+
+          <div v-else class="category-grid">
             <div
               v-for="category in categories"
               :key="category.id"
@@ -128,8 +197,8 @@
 </template>
 
 <script setup>
-import { ref, onMounted } from 'vue'
-import { useRouter } from 'vue-router'
+import { ref, computed, watch, onMounted, onActivated } from 'vue'
+import { useRouter, useRoute } from 'vue-router'
 import { useUserStore } from '@/store'
 import { ElMessageBox, ElMessage } from 'element-plus'
 import { 
@@ -143,13 +212,25 @@ import { getCategoryList } from '@/api/category'
 import { getRecommendations } from '@/api/recommendation'
 
 const router = useRouter()
+const route = useRoute()
 const userStore = useUserStore()
 
+// Loading 状态 - 每个模块独立控制
+const loadingPopularBooks = ref(false)
+const loadingLatest = ref(false)
+const loadingCategories = ref(false)
+const loadingPopular = ref(false)
+
+// 数据
 const searchKeyword = ref('')
 const popularBooks = ref([])
 const latestBooks = ref([])
 const categories = ref([])
 const recommendations = ref([])
+
+// 计算属性 - 响应式获取用户登录状态
+const isLoggedIn = computed(() => userStore.isLoggedIn)
+const isAdmin = computed(() => userStore.isAdmin)
 
 const categoryIcons = {
   1: Notebook,
@@ -201,6 +282,116 @@ const browseByCategory = (categoryId) => {
   })
 }
 
+// 清空页面数据 - 退出登录时调用
+const clearPageData = () => {
+  popularBooks.value = []
+  latestBooks.value = []
+  categories.value = []
+  recommendations.value = []
+}
+
+// 加载热门图书 - 独立 try/catch
+const loadPopularBooks = async () => {
+  loadingPopularBooks.value = true
+  try {
+    const res = await getPopularBooks(8)
+    popularBooks.value = res
+  } catch (error) {
+    console.error('加载热门图书失败:', error)
+    popularBooks.value = []
+  } finally {
+    loadingPopularBooks.value = false
+  }
+}
+
+// 加载最新图书 - 独立 try/catch
+const loadLatestBooks = async () => {
+  loadingLatest.value = true
+  try {
+    const res = await getLatestBooks(8)
+    latestBooks.value = res
+  } catch (error) {
+    console.error('加载最新图书失败:', error)
+    latestBooks.value = []
+  } finally {
+    loadingLatest.value = false
+  }
+}
+
+// 加载分类 - 独立 try/catch
+const loadCategories = async () => {
+  loadingCategories.value = true
+  try {
+    const res = await getCategoryList()
+    categories.value = res
+  } catch (error) {
+    console.error('加载分类失败:', error)
+    categories.value = []
+  } finally {
+    loadingCategories.value = false
+  }
+}
+
+// 加载推荐 - 独立 try/catch，依赖登录状态
+const loadRecommendations = async () => {
+  loadingPopular.value = true
+  try {
+    if (isLoggedIn.value) {
+      // 已登录，尝试获取个性化推荐
+      try {
+        const res = await getRecommendations(8)
+        recommendations.value = res
+      } catch (e) {
+        // 如果推荐获取失败，使用热门图书作为降级方案
+        console.warn('获取个性化推荐失败，使用热门图书替代:', e)
+        if (popularBooks.value.length > 0) {
+          recommendations.value = popularBooks.value.slice(0, 8)
+        } else {
+          recommendations.value = []
+        }
+      }
+    } else {
+      // 未登录时显示热门图书
+      if (popularBooks.value.length > 0) {
+        recommendations.value = popularBooks.value.slice(0, 8)
+      } else {
+        // 确保 hotbooks 先加载
+        try {
+          const res = await getPopularBooks(8)
+          popularBooks.value = res
+          recommendations.value = res.slice(0, 8)
+        } catch (e) {
+          console.error('获取热门图书失败:', e)
+          recommendations.value = []
+        }
+      }
+    }
+  } catch (error) {
+    console.error('加载推荐失败:', error)
+    recommendations.value = []
+  } finally {
+    loadingPopular.value = false
+  }
+}
+
+// 并行加载所有公开数据（不依赖登录状态的）
+const loadPublicData = async () => {
+  // 并行加载，互不干扰
+  await Promise.allSettled([
+    loadPopularBooks(),
+    loadLatestBooks(),
+    loadCategories()
+  ])
+}
+
+// 加载所有数据
+const loadAllData = async () => {
+  // 先加载公开数据
+  await loadPublicData()
+  // 再加载依赖登录状态的数据（推荐）
+  await loadRecommendations()
+}
+
 const handleCommand = (command) => {
   switch (command) {
     case 'profile':
@@ -224,44 +415,41 @@ const handleCommand = (command) => {
         cancelButtonText: '取消',
         type: 'warning'
       }).then(() => {
+        // 1. 清除 store 状态
         userStore.logout()
+        // 2. 清除当前页面数据（确保页面显示未登录状态）
+        clearPageData()
+        // 3. 显示提示
         ElMessage.success('已退出登录')
-        router.push('/')
+        // 4. 刷新页面数据（重新加载未登录状态的数据）
+        loadAllData()
       }).catch(() => {})
       break
   }
 }
 
-onMounted(async () => {
-  try {
-    // 获取热门图书
-    const popularRes = await getPopularBooks(8)
-    popularBooks.value = popularRes
-
-    // 获取最新图书
-    const latestRes = await getLatestBooks(8)
-    latestBooks.value = latestRes
-
-    // 获取分类
-    const categoryRes = await getCategoryList()
-    categories.value = categoryRes
-
-    // 如果已登录，获取个性化推荐
-    if (userStore.isLoggedIn) {
-      try {
-        const recRes = await getRecommendations(8)
-        recommendations.value = recRes
-      } catch (e) {
-        // 如果推荐获取失败，使用热门图书
-        recommendations.value = popularRes.slice(0, 8)
-      }
-    } else {
-      // 未登录时显示热门图书
-      recommendations.value = popularRes.slice(0, 8)
+// 监听用户登录状态变化 - 当登录/登出时刷新推荐
+watch(isLoggedIn, (newVal, oldVal) => {
+  // 只有状态实际变化时才刷新
+  if (newVal !== oldVal) {
+    // 如果是退出登录，先清空数据
+    if (!newVal) {
+      clearPageData()
     }
-  } catch (error) {
-    console.error('加载首页数据失败:', error)
+    // 重新加载推荐数据
+    loadRecommendations()
   }
+}, { immediate: false })
+
+// 使用 activated 钩子 - 确保从缓存恢复时也能刷新（如果使用了 keep-alive）
+onActivated(() => {
+  // 可以在这里做一些缓存恢复时的刷新逻辑
+  // 由于我们使用了 watch 监听 isLoggedIn，一般不需要额外处理
+  // 但如果有需要，可以在这里刷新部分数据
+})
+
+onMounted(() => {
+  loadAllData()
 })
 </script>
 
@@ -404,5 +592,12 @@ onMounted(async () => {
 .footer p {
   margin: 0;
   font-size: 14px;
+}
+
+/* 骨架屏卡片样式 */
+.skeleton-card {
+  background: #fff;
+  border-radius: 4px;
+  padding: 15px;
 }
 </style>
