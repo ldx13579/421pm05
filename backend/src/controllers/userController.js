@@ -1,5 +1,6 @@
 const jwt = require('jsonwebtoken');
 const userModel = require('../models/userModel');
+const { ValidationError } = require('../models/userModel');
 const { validationResult } = require('express-validator');
 
 const userController = {
@@ -16,17 +17,7 @@ const userController = {
 
       const { username, email, password, nickname } = req.body;
 
-      // 检查用户名是否已存在
-      if (await userModel.usernameExists(username)) {
-        return res.status(400).json({ message: '用户名已存在' });
-      }
-
-      // 检查邮箱是否已存在
-      if (await userModel.emailExists(email)) {
-        return res.status(400).json({ message: '邮箱已被注册' });
-      }
-
-      // 创建用户
+      // 调用 model 层进行完整验证和创建
       const userId = await userModel.create(username, email, password, nickname);
       const user = await userModel.findById(userId);
 
@@ -44,6 +35,29 @@ const userController = {
       });
     } catch (error) {
       console.error('注册错误:', error);
+      
+      // 处理验证错误
+      if (error instanceof ValidationError) {
+        return res.status(400).json({ 
+          message: error.message,
+          field: error.field,
+          details: error.details
+        });
+      }
+
+      // 处理重复键错误（数据库层面的兜底）
+      if (error.code === 'ER_DUP_ENTRY') {
+        if (error.sqlMessage?.includes('username')) {
+          return res.status(400).json({ message: '用户名已存在' });
+        }
+        if (error.sqlMessage?.includes('email')) {
+          return res.status(400).json({ message: '邮箱已被注册' });
+        }
+        if (error.sqlMessage?.includes('nickname')) {
+          return res.status(400).json({ message: '昵称已被使用' });
+        }
+      }
+
       res.status(500).json({ message: '服务器错误' });
     }
   },
@@ -114,32 +128,69 @@ const userController = {
       const { nickname, avatar, bio, email } = req.body;
       const userId = req.user.id;
 
-      // 检查邮箱是否已被其他用户使用
-      if (email) {
-        const existingUser = await userModel.findByEmail(email);
-        if (existingUser && existingUser.id !== userId) {
-          return res.status(400).json({ message: '邮箱已被使用' });
-        }
-      }
-
+      // 构建更新对象
       const updates = {};
-      if (nickname) updates.nickname = nickname;
-      if (avatar) updates.avatar = avatar;
-      if (bio) updates.bio = bio;
-      if (email) updates.email = email;
-
-      const success = await userModel.update(userId, updates);
-      if (!success) {
-        return res.status(400).json({ message: '更新失败' });
+      
+      // 只添加提供的字段，允许用户清除某些字段（如 avatar, bio）
+      if (nickname !== undefined && nickname !== null) {
+        updates.nickname = nickname;
+      }
+      if (email !== undefined && email !== null) {
+        updates.email = email;
+      }
+      if (avatar !== undefined) {
+        updates.avatar = avatar;
+      }
+      if (bio !== undefined) {
+        updates.bio = bio;
       }
 
-      const user = await userModel.findById(userId);
+      // 如果没有任何可更新的字段
+      if (Object.keys(updates).length === 0) {
+        const user = await userModel.findById(userId);
+        return res.json({
+          message: '没有需要更新的字段',
+          user
+        });
+      }
+
+      // 调用 model 层进行验证和更新
+      const result = await userModel.update(userId, updates, userId);
+      
+      if (!result.success) {
+        // 没有实际更新（可能是所有字段都和原值相同）
+        return res.json({
+          message: result.message || '没有需要更新的字段',
+          user: result.user
+        });
+      }
+
       res.json({
-        message: '更新成功',
-        user
+        message: result.message || '更新成功',
+        user: result.user
       });
     } catch (error) {
       console.error('更新用户信息错误:', error);
+      
+      // 处理验证错误
+      if (error instanceof ValidationError) {
+        return res.status(400).json({ 
+          message: error.message,
+          field: error.field,
+          details: error.details
+        });
+      }
+
+      // 处理重复键错误（数据库层面的兜底）
+      if (error.code === 'ER_DUP_ENTRY') {
+        if (error.sqlMessage?.includes('email')) {
+          return res.status(400).json({ message: '邮箱已被其他账户使用' });
+        }
+        if (error.sqlMessage?.includes('nickname')) {
+          return res.status(400).json({ message: '昵称已被其他用户使用' });
+        }
+      }
+
       res.status(500).json({ message: '服务器错误' });
     }
   },
@@ -150,22 +201,34 @@ const userController = {
       const { oldPassword, newPassword } = req.body;
       const userId = req.user.id;
 
-      // 验证旧密码
-      const user = await userModel.findByUsernameWithPassword(req.user.username);
-      const isOldPasswordValid = await userModel.verifyPassword(user, oldPassword);
+      // 基础校验
+      if (!oldPassword || oldPassword.trim() === '') {
+        return res.status(400).json({ message: '请输入原密码' });
+      }
+
+      if (!newPassword || newPassword.trim() === '') {
+        return res.status(400).json({ message: '请输入新密码' });
+      }
+
+      // 调用 model 层进行完整验证（包括新旧密码相同校验）
+      const success = await userModel.updatePassword(userId, newPassword, oldPassword);
       
-      if (!isOldPasswordValid) {
-        return res.status(400).json({ message: '原密码错误' });
+      if (success) {
+        res.json({ message: '密码修改成功' });
+      } else {
+        res.status(400).json({ message: '密码修改失败，请稍后重试' });
       }
-
-      const success = await userModel.updatePassword(userId, newPassword);
-      if (!success) {
-        return res.status(400).json({ message: '密码修改失败' });
-      }
-
-      res.json({ message: '密码修改成功' });
     } catch (error) {
       console.error('修改密码错误:', error);
+      
+      // 处理验证错误
+      if (error instanceof ValidationError) {
+        return res.status(400).json({ 
+          message: error.message,
+          field: error.field
+        });
+      }
+
       res.status(500).json({ message: '服务器错误' });
     }
   },
@@ -222,9 +285,15 @@ const userController = {
         return res.status(400).json({ message: '不能删除自己的账户' });
       }
 
+      // 验证用户是否存在
+      const user = await userModel.findById(id);
+      if (!user) {
+        return res.status(404).json({ message: '用户不存在' });
+      }
+
       const success = await userModel.delete(id);
       if (!success) {
-        return res.status(404).json({ message: '用户不存在' });
+        return res.status(400).json({ message: '删除失败' });
       }
 
       res.json({ message: '用户已删除' });
@@ -240,20 +309,34 @@ const userController = {
       const { id } = req.params;
       const { role } = req.body;
 
-      if (!['user', 'admin'].includes(role)) {
-        return res.status(400).json({ message: '无效的角色' });
-      }
+      try {
+        // 验证用户是否存在
+        const user = await userModel.findById(id);
+        if (!user) {
+          return res.status(404).json({ message: '用户不存在' });
+        }
 
-      const success = await userModel.updateRole(id, role);
-      if (!success) {
-        return res.status(404).json({ message: '用户不存在' });
-      }
+        // 不能修改自己的角色
+        if (parseInt(id) === req.user.id) {
+          return res.status(400).json({ message: '不能修改自己的角色' });
+        }
 
-      const user = await userModel.findById(id);
-      res.json({
-        message: '角色更新成功',
-        user
-      });
+        const success = await userModel.updateRole(id, role);
+        if (!success) {
+          return res.status(404).json({ message: '用户不存在' });
+        }
+
+        const updatedUser = await userModel.findById(id);
+        res.json({
+          message: '角色更新成功',
+          user: updatedUser
+        });
+      } catch (error) {
+        if (error instanceof ValidationError) {
+          return res.status(400).json({ message: error.message });
+        }
+        throw error;
+      }
     } catch (error) {
       console.error('更新用户角色错误:', error);
       res.status(500).json({ message: '服务器错误' });
