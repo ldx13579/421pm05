@@ -154,6 +154,50 @@ const userController = {
         });
       }
 
+      // ========== 显式唯一性校验（昵称） ==========
+      if (updates.nickname !== undefined) {
+        const trimmedNickname = updates.nickname?.trim?.() || '';
+        
+        // 空昵称不允许
+        if (trimmedNickname === '') {
+          return res.status(400).json({
+            message: '昵称不能为空',
+            field: 'nickname'
+          });
+        }
+        
+        // 检查昵称是否已被其他用户使用
+        const nicknameExists = await userModel.nicknameExists(trimmedNickname, userId);
+        if (nicknameExists) {
+          return res.status(400).json({
+            message: '昵称已被其他用户使用，请使用其他昵称',
+            field: 'nickname'
+          });
+        }
+      }
+
+      // ========== 显式唯一性校验（邮箱） ==========
+      if (updates.email !== undefined) {
+        const trimmedEmail = updates.email?.trim?.() || '';
+        
+        // 空邮箱不允许
+        if (trimmedEmail === '') {
+          return res.status(400).json({
+            message: '邮箱不能为空',
+            field: 'email'
+          });
+        }
+        
+        // 检查邮箱是否已被其他用户使用
+        const emailExists = await userModel.emailExistsForOtherUser(trimmedEmail, userId);
+        if (emailExists) {
+          return res.status(400).json({
+            message: '该邮箱已被其他账户使用',
+            field: 'email'
+          });
+        }
+      }
+
       // 调用 model 层进行验证和更新
       const result = await userModel.update(userId, updates, userId);
       
@@ -203,14 +247,55 @@ const userController = {
 
       // 基础校验
       if (!oldPassword || oldPassword.trim() === '') {
-        return res.status(400).json({ message: '请输入原密码' });
+        return res.status(400).json({ 
+          message: '请输入原密码',
+          field: 'oldPassword'
+        });
       }
 
       if (!newPassword || newPassword.trim() === '') {
-        return res.status(400).json({ message: '请输入新密码' });
+        return res.status(400).json({ 
+          message: '请输入新密码',
+          field: 'newPassword'
+        });
       }
 
-      // 调用 model 层进行完整验证（包括新旧密码相同校验）
+      // ========== 显式校验：新密码长度 ==========
+      if (newPassword.length < 6) {
+        return res.status(400).json({
+          message: '新密码至少需要6个字符',
+          field: 'newPassword'
+        });
+      }
+
+      // ========== 显式校验：获取用户信息验证密码 ==========
+      // 先获取当前用户（带密码）
+      const currentUser = await userModel.findById(userId);
+      if (!currentUser) {
+        return res.status(404).json({ message: '用户不存在' });
+      }
+      
+      const userWithPassword = await userModel.findByUsernameWithPassword(currentUser.username);
+      
+      // 验证原密码是否正确
+      const isOldPasswordValid = await userModel.verifyPassword(userWithPassword, oldPassword);
+      if (!isOldPasswordValid) {
+        return res.status(400).json({
+          message: '原密码不正确',
+          field: 'oldPassword'
+        });
+      }
+
+      // ========== 显式校验：新旧密码是否相同 ==========
+      const isSameAsOld = await userModel.verifyPassword(userWithPassword, newPassword);
+      if (isSameAsOld) {
+        return res.status(400).json({
+          message: '新密码不能与旧密码相同，请输入新的密码',
+          field: 'newPassword'
+        });
+      }
+
+      // 调用 model 层更新密码
       const success = await userModel.updatePassword(userId, newPassword, oldPassword);
       
       if (success) {

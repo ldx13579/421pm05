@@ -34,7 +34,7 @@ const createDatabaseAndTables = async () => {
         username VARCHAR(50) NOT NULL UNIQUE,
         email VARCHAR(100) NOT NULL UNIQUE,
         password VARCHAR(255) NOT NULL,
-        nickname VARCHAR(50),
+        nickname VARCHAR(50) NOT NULL UNIQUE,
         avatar VARCHAR(255),
         bio TEXT,
         role ENUM('user', 'admin') DEFAULT 'user',
