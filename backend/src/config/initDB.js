@@ -163,7 +163,7 @@ const createDatabaseAndTables = async () => {
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
     `);
 
-    // 创建推荐记录表
+    // 创建推荐记录表（增强版，支持推荐源追踪）
     await connection.query(`
       CREATE TABLE IF NOT EXISTS recommendations (
         id INT AUTO_INCREMENT PRIMARY KEY,
@@ -171,9 +171,70 @@ const createDatabaseAndTables = async () => {
         book_id INT NOT NULL,
         score DECIMAL(5,2) NOT NULL,
         reason VARCHAR(255),
+        source ENUM('collaborative', 'category', 'favorite', 'tag', 'popular', 'admin') DEFAULT 'collaborative',
+        position INT,
+        is_displayed BOOLEAN DEFAULT FALSE,
+        displayed_at TIMESTAMP NULL,
         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
         FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
-        FOREIGN KEY (book_id) REFERENCES books(id) ON DELETE CASCADE
+        FOREIGN KEY (book_id) REFERENCES books(id) ON DELETE CASCADE,
+        UNIQUE KEY unique_user_book (user_id, book_id)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+    `);
+
+    // 创建推荐展示记录表（追踪哪些推荐被展示给用户）
+    await connection.query(`
+      CREATE TABLE IF NOT EXISTS recommendation_impressions (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        user_id INT NOT NULL,
+        recommendation_id INT,
+        book_id INT NOT NULL,
+        position INT,
+        source ENUM('collaborative', 'category', 'favorite', 'tag', 'popular', 'admin'),
+        page VARCHAR(100) DEFAULT 'home',
+        session_id VARCHAR(255),
+        ip_address VARCHAR(45),
+        user_agent VARCHAR(500),
+        view_duration INT DEFAULT 0,
+        is_visible BOOLEAN DEFAULT TRUE,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+        FOREIGN KEY (recommendation_id) REFERENCES recommendations(id) ON DELETE SET NULL,
+        FOREIGN KEY (book_id) REFERENCES books(id) ON DELETE CASCADE,
+        INDEX idx_user_id (user_id),
+        INDEX idx_book_id (book_id),
+        INDEX idx_created_at (created_at)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+    `);
+
+    // 创建推荐反馈记录表（追踪用户对推荐的行为反馈）
+    await connection.query(`
+      CREATE TABLE IF NOT EXISTS recommendation_feedbacks (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        user_id INT NOT NULL,
+        recommendation_id INT,
+        book_id INT NOT NULL,
+        impression_id INT,
+        action_type ENUM('view', 'click', 'favorite', 'unfavorite', 'rating', 'add_to_reading', 'change_status', 'comment', 'share') NOT NULL,
+        action_value VARCHAR(255),
+        rating_value TINYINT,
+        reading_status ENUM('want_to_read', 'reading', 'read'),
+        page VARCHAR(100),
+        session_id VARCHAR(255),
+        ip_address VARCHAR(45),
+        user_agent VARCHAR(500),
+        response_time_ms INT,
+        is_positive BOOLEAN,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+        FOREIGN KEY (recommendation_id) REFERENCES recommendations(id) ON DELETE SET NULL,
+        FOREIGN KEY (book_id) REFERENCES books(id) ON DELETE CASCADE,
+        FOREIGN KEY (impression_id) REFERENCES recommendation_impressions(id) ON DELETE SET NULL,
+        INDEX idx_user_id (user_id),
+        INDEX idx_book_id (book_id),
+        INDEX idx_action_type (action_type),
+        INDEX idx_created_at (created_at),
+        INDEX idx_is_positive (is_positive)
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
     `);
 
@@ -292,13 +353,17 @@ const createDatabaseAndTables = async () => {
     console.log('  - book_tags: 图书标签关联表');
     console.log('  - reading_status: 阅读状态表');
     console.log('  - comment_likes: 评论点赞表');
+    console.log('  - recommendations (增强): 推荐记录表，新增 source、position、is_displayed 字段');
+    console.log('  - recommendation_impressions: 推荐展示记录表（追踪展示）');
+    console.log('  - recommendation_feedbacks: 推荐反馈记录表（追踪用户行为）');
     console.log('\n新增功能:');
-    console.log('  1. 个性化推荐（结合评分和收藏）');
-    console.log('  2. 热门排行榜（周/月）');
-    console.log('  3. 阅读状态标记');
-    console.log('  4. 图书标签系统');
+    console.log('  1. 个性化推荐（结合评分和收藏，4种推荐算法混合）');
+    console.log('  2. 热门排行榜（周/月/全部，按评分/收藏）');
+    console.log('  3. 阅读状态标记（想读/在读/已读）');
+    console.log('  4. 图书标签系统（管理员管理，用户筛选）');
     console.log('  5. 评论点赞与回复');
-    console.log('  6. 图片上传功能');
+    console.log('  6. 图片上传功能（图书封面）');
+    console.log('  7. 推荐效果追踪（展示记录、反馈记录、效果统计）');
   } catch (error) {
     console.error('数据库初始化失败:', error);
     process.exit(1);
