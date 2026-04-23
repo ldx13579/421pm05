@@ -27,6 +27,16 @@ const createDatabaseAndTables = async () => {
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
     `);
 
+    // 创建标签表
+    await connection.query(`
+      CREATE TABLE IF NOT EXISTS tags (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        name VARCHAR(50) NOT NULL UNIQUE,
+        color VARCHAR(7) DEFAULT '#3b82f6',
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+    `);
+
     // 创建用户表
     await connection.query(`
       CREATE TABLE IF NOT EXISTS users (
@@ -58,9 +68,23 @@ const createDatabaseAndTables = async () => {
         pages INT,
         average_rating DECIMAL(3,2) DEFAULT 0.00,
         rating_count INT DEFAULT 0,
+        favorite_count INT DEFAULT 0,
         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
         updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
         FOREIGN KEY (category_id) REFERENCES categories(id) ON DELETE SET NULL
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+    `);
+
+    // 创建图书标签关联表
+    await connection.query(`
+      CREATE TABLE IF NOT EXISTS book_tags (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        book_id INT NOT NULL,
+        tag_id INT NOT NULL,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE KEY unique_book_tag (book_id, tag_id),
+        FOREIGN KEY (book_id) REFERENCES books(id) ON DELETE CASCADE,
+        FOREIGN KEY (tag_id) REFERENCES tags(id) ON DELETE CASCADE
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
     `);
 
@@ -71,6 +95,22 @@ const createDatabaseAndTables = async () => {
         user_id INT NOT NULL,
         book_id INT NOT NULL,
         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE KEY unique_user_book (user_id, book_id),
+        FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+        FOREIGN KEY (book_id) REFERENCES books(id) ON DELETE CASCADE
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+    `);
+
+    // 创建阅读状态表
+    await connection.query(`
+      CREATE TABLE IF NOT EXISTS reading_status (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        user_id INT NOT NULL,
+        book_id INT NOT NULL,
+        status ENUM('want_to_read', 'reading', 'read') NOT NULL DEFAULT 'want_to_read',
+        progress INT DEFAULT 0,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
         UNIQUE KEY unique_user_book (user_id, book_id),
         FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
         FOREIGN KEY (book_id) REFERENCES books(id) ON DELETE CASCADE
@@ -92,18 +132,34 @@ const createDatabaseAndTables = async () => {
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
     `);
 
-    // 创建评论表
+    // 创建评论表（支持回复）
     await connection.query(`
       CREATE TABLE IF NOT EXISTS comments (
         id INT AUTO_INCREMENT PRIMARY KEY,
         user_id INT NOT NULL,
         book_id INT NOT NULL,
+        parent_id INT DEFAULT NULL,
         content TEXT NOT NULL,
+        like_count INT DEFAULT 0,
         is_visible BOOLEAN DEFAULT TRUE,
         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
         updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
         FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
-        FOREIGN KEY (book_id) REFERENCES books(id) ON DELETE CASCADE
+        FOREIGN KEY (book_id) REFERENCES books(id) ON DELETE CASCADE,
+        FOREIGN KEY (parent_id) REFERENCES comments(id) ON DELETE CASCADE
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+    `);
+
+    // 创建评论点赞表
+    await connection.query(`
+      CREATE TABLE IF NOT EXISTS comment_likes (
+        id INT AUTO_INCREMENT PRIMARY KEY,
+        user_id INT NOT NULL,
+        comment_id INT NOT NULL,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE KEY unique_user_comment (user_id, comment_id),
+        FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+        FOREIGN KEY (comment_id) REFERENCES comments(id) ON DELETE CASCADE
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
     `);
 
@@ -155,6 +211,30 @@ const createDatabaseAndTables = async () => {
       }
     }
 
+    // 插入默认标签数据
+    const [tags] = await connection.query('SELECT COUNT(*) as count FROM tags');
+    if (tags[0].count === 0) {
+      const tagData = [
+        ['经典', '#3b82f6'],
+        ['推荐', '#10b981'],
+        ['必读', '#ef4444'],
+        ['畅销', '#f59e0b'],
+        ['名著', '#8b5cf6'],
+        ['治愈', '#ec4899'],
+        ['悬疑', '#6366f1'],
+        ['科幻', '#14b8a6'],
+        ['历史', '#a855f7'],
+        ['哲学', '#64748b']
+      ];
+      
+      for (const [name, color] of tagData) {
+        await connection.query(
+          'INSERT INTO tags (name, color) VALUES (?, ?)',
+          [name, color]
+        );
+      }
+    }
+
     // 插入默认管理员账户 (密码: admin123)
     const [admins] = await connection.query('SELECT COUNT(*) as count FROM admins');
     if (admins[0].count === 0) {
@@ -185,9 +265,40 @@ const createDatabaseAndTables = async () => {
       }
     }
 
+    // 为示例图书添加标签
+    const [bookTags] = await connection.query('SELECT COUNT(*) as count FROM book_tags');
+    if (bookTags[0].count === 0) {
+      // 活着 - 经典、名著
+      await connection.query('INSERT IGNORE INTO book_tags (book_id, tag_id) VALUES (1, 1), (1, 5)');
+      // 百年孤独 - 经典、名著、治愈
+      await connection.query('INSERT IGNORE INTO book_tags (book_id, tag_id) VALUES (2, 1), (2, 5), (2, 6)');
+      // JavaScript高级程序设计 - 推荐、畅销
+      await connection.query('INSERT IGNORE INTO book_tags (book_id, tag_id) VALUES (3, 2), (3, 4)');
+      // 人类简史 - 历史、推荐
+      await connection.query('INSERT IGNORE INTO book_tags (book_id, tag_id) VALUES (4, 9), (4, 2)');
+      // 经济学原理 - 必读、推荐
+      await connection.query('INSERT IGNORE INTO book_tags (book_id, tag_id) VALUES (5, 3), (5, 2)');
+    }
+
     await connection.end();
-    console.log('数据库初始化完成！');
-    console.log('默认管理员账户: admin / admin123');
+    console.log('\n========================================');
+    console.log('  数据库初始化完成！');
+    console.log('========================================\n');
+    console.log('默认管理员账户:');
+    console.log('  用户名: admin');
+    console.log('  密码: admin123');
+    console.log('\n新增表:');
+    console.log('  - tags: 标签表');
+    console.log('  - book_tags: 图书标签关联表');
+    console.log('  - reading_status: 阅读状态表');
+    console.log('  - comment_likes: 评论点赞表');
+    console.log('\n新增功能:');
+    console.log('  1. 个性化推荐（结合评分和收藏）');
+    console.log('  2. 热门排行榜（周/月）');
+    console.log('  3. 阅读状态标记');
+    console.log('  4. 图书标签系统');
+    console.log('  5. 评论点赞与回复');
+    console.log('  6. 图片上传功能');
   } catch (error) {
     console.error('数据库初始化失败:', error);
     process.exit(1);

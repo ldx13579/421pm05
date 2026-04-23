@@ -1,13 +1,4 @@
-const jwt = require('jsonwebtoken');
-const userModel = require('../models/userModel');
-const { ValidationError } = require('../models/userModel');
-const { validationResult } = require('express-validator');
-
-const userController = {
-  // 用户注册
-  async register(req, res) {
-    try {
-      const errors = validationResult(req);
+);
       if (!errors.isEmpty()) {
         return res.status(400).json({ 
           message: '数据验证失败', 
@@ -17,7 +8,16 @@ const userController = {
 
       const { username, email, password, nickname } = req.body;
 
-      // 调用 model 层进行完整验证和创建
+      // 调用 model 层进行完整验证和创建const jwt = require('jsonwebtoken');
+const userModel = require('../models/userModel');
+const { ValidationError } = require('../models/userModel');
+const { validationResult } = require('express-validator');
+
+const userController = {
+  // 用户注册
+  async register(req, res) {
+    try {
+      const errors = validationResult(req
       const userId = await userModel.create(username, email, password, nickname);
       const user = await userModel.findById(userId);
 

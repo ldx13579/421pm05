@@ -1,10 +1,10 @@
 const bookModel = require('../models/bookModel');
 const categoryModel = require('../models/categoryModel');
 const favoriteModel = require('../models/favoriteModel');
+const tagModel = require('../models/tagModel');
 const { validationResult } = require('express-validator');
 
 const bookController = {
-  // 获取图书列表
   async getBooks(req, res) {
     try {
       const page = parseInt(req.query.page) || 1;
@@ -13,6 +13,15 @@ const bookController = {
       const keyword = req.query.keyword || '';
       const sortBy = req.query.sortBy || 'created_at';
       const sortOrder = req.query.sortOrder || 'DESC';
+      let tagIds = req.query.tagIds;
+      
+      if (tagIds) {
+        if (typeof tagIds === 'string') {
+          tagIds = tagIds.split(',').map(id => parseInt(id)).filter(id => !isNaN(id));
+        } else if (!Array.isArray(tagIds)) {
+          tagIds = null;
+        }
+      }
 
       const options = {
         page,
@@ -20,13 +29,14 @@ const bookController = {
         category_id,
         keyword,
         sortBy,
-        sortOrder
+        sortOrder,
+        tagIds,
+        includeTags: true
       };
 
       const books = await bookModel.findAll(options);
       const total = await bookModel.getCount(options);
 
-      // 如果用户已登录，检查每本书是否已被收藏
       if (req.user) {
         for (const book of books) {
           book.isFavorited = await favoriteModel.isFavorited(req.user.id, book.id);
@@ -48,7 +58,6 @@ const bookController = {
     }
   },
 
-  // 获取单个图书详情
   async getBookById(req, res) {
     try {
       const { id } = req.params;
@@ -58,7 +67,6 @@ const bookController = {
         return res.status(404).json({ message: '图书不存在' });
       }
 
-      // 如果用户已登录，检查是否已收藏
       if (req.user) {
         book.isFavorited = await favoriteModel.isFavorited(req.user.id, book.id);
       }
@@ -70,13 +78,11 @@ const bookController = {
     }
   },
 
-  // 获取热门图书
   async getPopularBooks(req, res) {
     try {
       const limit = parseInt(req.query.limit) || 10;
       const books = await bookModel.getPopular(limit);
 
-      // 如果用户已登录，检查每本书是否已被收藏
       if (req.user) {
         for (const book of books) {
           book.isFavorited = await favoriteModel.isFavorited(req.user.id, book.id);
@@ -90,13 +96,11 @@ const bookController = {
     }
   },
 
-  // 获取最新图书
   async getLatestBooks(req, res) {
     try {
       const limit = parseInt(req.query.limit) || 10;
       const books = await bookModel.getLatest(limit);
 
-      // 如果用户已登录，检查每本书是否已被收藏
       if (req.user) {
         for (const book of books) {
           book.isFavorited = await favoriteModel.isFavorited(req.user.id, book.id);
@@ -110,7 +114,47 @@ const bookController = {
     }
   },
 
-  // 管理员创建图书
+  async getHotRanking(req, res) {
+    try {
+      const period = req.query.period || 'week';
+      const type = req.query.type || 'rating';
+      const limit = parseInt(req.query.limit) || 20;
+
+      const validPeriods = ['week', 'month', 'all'];
+      const validTypes = ['rating', 'favorite'];
+
+      if (!validPeriods.includes(period)) {
+        return res.status(400).json({ message: '无效的时间段' });
+      }
+
+      if (!validTypes.includes(type)) {
+        return res.status(400).json({ message: '无效的排行类型' });
+      }
+
+      let books;
+      if (period === 'all') {
+        books = await bookModel.getAllTimeRanking(type, limit);
+      } else {
+        books = await bookModel.getHotRanking(period, type, limit);
+      }
+
+      if (req.user) {
+        for (const book of books) {
+          book.isFavorited = await favoriteModel.isFavorited(req.user.id, book.id);
+        }
+      }
+
+      res.json({
+        period,
+        type,
+        books
+      });
+    } catch (error) {
+      console.error('获取排行榜错误:', error);
+      res.status(500).json({ message: '服务器错误' });
+    }
+  },
+
   async createBook(req, res) {
     try {
       const errors = validationResult(req);
@@ -121,9 +165,8 @@ const bookController = {
         });
       }
 
-      const { category_id } = req.body;
+      const { category_id, tagIds } = req.body;
 
-      // 验证分类是否存在
       if (category_id) {
         const category = await categoryModel.findById(category_id);
         if (!category) {
@@ -132,6 +175,11 @@ const bookController = {
       }
 
       const bookId = await bookModel.create(req.body);
+
+      if (tagIds && Array.isArray(tagIds) && tagIds.length > 0) {
+        await tagModel.updateBookTags(bookId, tagIds);
+      }
+
       const book = await bookModel.findById(bookId);
 
       res.status(201).json({
@@ -144,19 +192,16 @@ const bookController = {
     }
   },
 
-  // 管理员更新图书
   async updateBook(req, res) {
     try {
       const { id } = req.params;
-      const { category_id } = req.body;
+      const { category_id, tagIds } = req.body;
 
-      // 验证图书是否存在
       const existingBook = await bookModel.findById(id);
       if (!existingBook) {
         return res.status(404).json({ message: '图书不存在' });
       }
 
-      // 验证分类是否存在
       if (category_id) {
         const category = await categoryModel.findById(category_id);
         if (!category) {
@@ -167,6 +212,10 @@ const bookController = {
       const success = await bookModel.update(id, req.body);
       if (!success) {
         return res.status(400).json({ message: '更新失败' });
+      }
+
+      if (tagIds !== undefined) {
+        await tagModel.updateBookTags(id, Array.isArray(tagIds) ? tagIds : []);
       }
 
       const book = await bookModel.findById(id);
@@ -180,12 +229,10 @@ const bookController = {
     }
   },
 
-  // 管理员删除图书
   async deleteBook(req, res) {
     try {
       const { id } = req.params;
 
-      // 验证图书是否存在
       const existingBook = await bookModel.findById(id);
       if (!existingBook) {
         return res.status(404).json({ message: '图书不存在' });
